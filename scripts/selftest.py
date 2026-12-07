@@ -165,6 +165,109 @@ def http_checks() -> None:
     check("常规集默认参数训练完成 -> 200",
           status == 200 and rn.get("status") == "completed", f"http={status}")
 
+    # ------------------------------------------------------- 标定核查新入口
+    print("\n=== 2b. 标定摘要 / 核查 API 与两个网页入口 ===")
+    status, body = http("GET", "/summary")
+    check("GET /summary -> 200 且含组数上限/核心脚本",
+          status == 200 and "组数上限" in body and "calib-core.js" in body
+          and "summary.js" in body, f"http={status}")
+
+    status, body = http("GET", "/evaluate")
+    check("GET /evaluate -> 200 且含绝对误差上限/核心脚本",
+          status == 200 and "绝对误差上限" in body and "calib-core.js" in body
+          and "evaluate.js" in body, f"http={status}")
+
+    for asset in ("/static/calib-core.js", "/static/calib.css",
+                  "/static/summary.js", "/static/evaluate.js"):
+        status, _ = http("GET", asset)
+        check(f"GET {asset} -> 200", status == 200, f"http={status}")
+
+    status, body = http("GET", "/api/calibration/sample-csv")
+    csv_lines = body.splitlines() if status == 200 else []
+    check("示例 CSV -> 200 且表头为四项特征+实测烈度（49 行）",
+          status == 200 and len(csv_lines) == 49
+          and csv_lines[0] == "rms_velocity_mms,peak_accel_ms2,crest_factor,"
+                              "dominant_freq_100hz,vibration_level",
+          f"http={status} lines={len(csv_lines)}")
+
+    status, body = http("GET", "/api/calibration/sample-summary?max_groups=8")
+    sum8 = json.loads(body) if status == 200 else {}
+    check("示例摘要 M=8 -> 8 组各 6 条且含 min/max/mean",
+          status == 200 and len(sum8.get("groups", [])) == 8
+          and sum8["grouping"]["sizes"] == [6] * 8
+          and set(sum8["groups"][0]["stats"]["vibration_level"]) == {"min", "max", "mean"},
+          f"http={status}")
+
+    status, body = http("POST", "/api/calibration/validate-summary",
+                        {"summary": sum8})
+    check("合法摘要校验 -> valid=true",
+          status == 200 and json.loads(body).get("valid") is True, f"http={status}")
+
+    status, body = http("POST", "/api/calibration/validate-summary",
+                        {"summary": {"groups": [{"size": 1, "stats": {}}]}})
+    check("非法摘要（每组 1 条/缺统计）-> 400 且错误列表",
+          status == 400 and isinstance(json.loads(body).get("detail"), list),
+          f"http={status}")
+
+    # 推荐标定预设训练（lr=1e-3）得到较贴合的含截距模型
+    status, body = http("POST", "/api/train", {
+        "dataset_key": "vibration_normal", "batch_size": 8,
+        "learning_rate": 0.001, "momentum": 0.9})
+    good = json.loads(body) if status == 200 else {}
+    gw = good.get("final_state", {}).get("weights", [])
+    check("推荐预设常规训练成功且权重长度 5（4 系数+截距）",
+          good.get("status") == "completed" and len(gw) == 5, f"http={status}")
+    model_good = {
+        "model_id": "selftest-good", "label": "selftest 推荐预设",
+        "dataset_key": "vibration_normal",
+        "feature_names": good["dataset"]["feature_names"][:4],
+        "coefficients": gw[:4], "intercept": gw[4],
+    }
+
+    status, body = http("POST", "/api/calibration/evaluate",
+                        {"summary": sum8, "model": model_good, "limit": 10.0})
+    rep_pass = json.loads(body) if status == 200 else {}
+    check("M=8 示例摘要 + 好模型 + L=10 -> pass（三分支之通过）",
+          status == 200 and rep_pass.get("verdict") == "pass"
+          and rep_pass.get("summary_ref", {}).get("summary_id") == sum8.get("summary_id")
+          and rep_pass.get("model_ref", {}).get("model_id") == "selftest-good",
+          f"http={status} verdict={rep_pass.get('verdict')}")
+
+    status, body = http("GET", "/api/calibration/sample-summary?max_groups=1")
+    sum1 = json.loads(body) if status == 200 else {}
+    status, body = http("POST", "/api/calibration/evaluate",
+                        {"summary": sum1, "model": model_good, "limit": 2.0})
+    rep_sub = json.loads(body) if status == 200 else {}
+    check("M=1 单组摘要 + L=2 -> needs_subdivision 且越界组 G01",
+          status == 200 and rep_sub.get("verdict") == "needs_subdivision"
+          and [g["group_id"] for g in rep_sub.get("out_of_bound_groups", [])] == ["G01"],
+          f"http={status} verdict={rep_sub.get('verdict')}")
+
+    # 平台默认弱训练（lr=3e-5 单轮欠拟合）+ L=2 -> 组平均误差超限 -> 整批超差
+    weak = rn  # 前面默认参数训练的报告
+    ww = weak.get("final_state", {}).get("weights", [])
+    model_weak = {
+        "model_id": "selftest-default", "label": "selftest 默认训练",
+        "feature_names": weak["dataset"]["feature_names"][:4],
+        "coefficients": ww[:4], "intercept": ww[4],
+    }
+    status, body = http("POST", "/api/calibration/evaluate",
+                        {"summary": sum8, "model": model_weak, "limit": 2.0})
+    rep_rej = json.loads(body) if status == 200 else {}
+    check("欠拟合默认模型 + L=2 -> batch_out_of_tolerance（三分支之整批超差）",
+          status == 200 and rep_rej.get("verdict") == "batch_out_of_tolerance"
+          and rep_rej.get("counts", {}).get("mean_breach_groups") == 8,
+          f"http={status} verdict={rep_rej.get('verdict')}")
+
+    status, _ = http("POST", "/api/calibration/evaluate",
+                     {"summary": sum8, "model": model_good, "limit": 0})
+    check("绝对误差上限 L=0 被 Pydantic 拒绝 -> 422", status == 422, f"http={status}")
+
+    status, body = http("POST", "/api/calibration/evaluate",
+                         {"summary": {"groups": []},
+                          "model": model_good, "limit": 1.0})
+    check("空摘要核查 -> 400", status == 400, f"http={status}")
+
 
 def main() -> int:
     engine_checks()

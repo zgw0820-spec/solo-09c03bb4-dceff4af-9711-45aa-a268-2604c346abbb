@@ -1,0 +1,14 @@
+{
+  "name": "vibration-calibration-platform-frontend-checks",
+  "version": "2.0.0",
+  "private": true,
+  "description": "原生 JS 标定核查台的零构建前端自测（Node 核心断言 + jsdom 双入口 DOM 冒烟）；应用本身无 npm 运行时依赖。",
+  "scripts": {
+    "test:core": "node scripts/test_calib_core.js",
+    "smoke": "node scripts/frontend_smoke.js",
+    "check:js": "node --check static/calib-core.js && node --check static/summary.js && node --check static/evaluate.js && node --check static/app.js"
+  },
+  "devDependencies": {
+    "jsdom": "24.1.3"
+  }
+}

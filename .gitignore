@@ -17,3 +17,7 @@ env/
 # 自测临时产物
 /tmp_*
 *.log
+
+# Node 前端自测（应用本身无构建步骤、无运行时 npm 依赖）
+node_modules/
+package-lock.json

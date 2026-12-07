@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>标定摘要生成 · 设备振动模型核查台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/calib.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12h3l2-7 4 14 3-10 2 3h6"/>
+          </svg>
+        </div>
+        <div>
+          <h1>设备振动模型 · 标定记录核查台</h1>
+          <p class="subtitle">入口一 · 现场端摘要生成 ｜ CSV 仅在浏览器读取 ｜ 分组摘要只含条数与各列极值 / 均值</p>
+        </div>
+      </div>
+      <div class="badges">
+        <span class="badge badge-ok">浏览器本地解析</span>
+        <span class="badge badge-info">每组 ≥ 2 条</span>
+        <span class="badge badge-warn">原始明细不离场</span>
+      </div>
+    </div>
+    <nav class="main-nav" aria-label="入口导航">
+      <a class="nav-link active" href="/summary" aria-current="page"><span class="nav-step">1</span>标定摘要生成（现场端）</a>
+      <a class="nav-link" href="/evaluate"><span class="nav-step">2</span>标定误差评测（评测端）</a>
+      <a class="nav-link nav-legacy" href="/">float16 训练复现台 ↗</a>
+    </nav>
+  </header>
+
+  <main class="layout">
+    <!-- ===================== 左侧：操作面板 ===================== -->
+    <aside class="panel control-panel">
+      <h2 class="panel-title">生成标定摘要</h2>
+
+      <!-- 步骤 1：CSV -->
+      <section class="step-block">
+        <div class="step-head">
+          <span class="step-num">1</span>
+          <span class="step-title">读取现场 CSV（四项振动特征 + 实测烈度）</span>
+        </div>
+
+        <div class="dropzone" id="csvDropzone" role="button" tabindex="0"
+             aria-label="选择或拖入 CSV 文件">
+          <div class="dz-icon">📄</div>
+          <div class="dz-main">点击选择，或将 CSV 拖到此处</div>
+          <div class="dz-sub">首行为表头；仅在本浏览器内解析，不会上传原始明细</div>
+          <input type="file" id="csvFile" accept=".csv,text/csv" />
+        </div>
+
+        <div class="link-btn-row">
+          <button type="button" id="sampleCsvBtn" class="btn btn-small btn-ghost">下载示例 CSV</button>
+          <button type="button" id="sampleLoadBtn" class="btn btn-small btn-ghost">载入示例数据（48 条）</button>
+        </div>
+
+        <div id="csvFileMeta" class="file-meta" hidden></div>
+
+        <div id="roleMapWrap" class="role-map" hidden>
+          <div class="sub-title" style="margin-top:12px">列角色确认（默认前 4 列为特征、最后一列为实测烈度）</div>
+          <table>
+            <thead><tr><th>CSV 列名</th><th style="width:150px">用途</th></tr></thead>
+            <tbody id="roleMapBody"></tbody>
+          </table>
+        </div>
+
+        <div id="summaryErrorBox" class="error-box" hidden></div>
+      </section>
+
+      <!-- 步骤 2：组数上限 -->
+      <section class="step-block">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <span class="step-title">填写组数上限并分组</span>
+        </div>
+        <label class="field-label" for="maxGroupsInput">组数上限（实际组数不超过该值）</label>
+        <input type="number" id="maxGroupsInput" class="control" min="1" step="1" value="8" />
+        <p class="step-hint">按 CSV 原顺序连续、均衡切分全部记录；每组至少 2 条；上限超过 ⌊记录数/2⌋ 时自动收敛到最大可行组数。</p>
+        <div id="planBox" class="plan-box">先选择 CSV，这里会显示实际分组与每组条数。</div>
+      </section>
+
+      <!-- 步骤 3：生成 + 下载 -->
+      <section class="step-block">
+        <div class="step-head">
+          <span class="step-num">3</span>
+          <span class="step-title">生成并下载摘要</span>
+        </div>
+        <button type="button" id="generateBtn" class="btn btn-primary btn-block" disabled>
+          <span class="btn-spinner" id="genSpinner" hidden></span>
+          <span id="genBtnText">生成分组摘要</span>
+        </button>
+        <button type="button" id="downloadBtn" class="btn btn-ok-solid btn-block" disabled>下载摘要 JSON</button>
+        <p class="tiny-note">摘要只含 <strong>每组条数</strong> 与 <strong>各列最小值 / 最大值 / 均值</strong>，不含任何原始记录行；文件交由评测端在「标定误差评测」页导入。</p>
+      </section>
+
+      <div class="privacy-note" style="margin-top:18px">
+        <span aria-hidden="true">🔒</span>
+        <span>原始标定明细留在现场：本页所有解析、分组与统计均在浏览器本地完成；服务端仅提供示例文件与评测计算，不接收 CSV 原文。</span>
+      </div>
+    </aside>
+
+    <!-- ===================== 右侧：说明与预览 ===================== -->
+    <section class="content">
+      <div id="summaryWelcome" class="card welcome-card">
+        <h2>🧾 现场端：把标定记录压缩成可上交的分组摘要</h2>
+        <p>振动模型上线前，站点用标定记录核查误差。原始明细留在现场，本页只在浏览器中读取带有
+           <strong>四项原振动特征</strong>（如振动速度、峰值加速度、峰值因子、主导频率）和
+           <strong>实测烈度</strong> 的 CSV。</p>
+        <p>填写<strong>组数上限</strong>后，全部记录按原顺序连续均衡分组、每组至少两条；下载的摘要
+           <strong>只包含各组条数及各列极值和均值</strong>。评测端导入该摘要，结合常规工况的一次成功训练模型与
+           绝对误差上限完成核查；若某些组的极值误差区间越界，评测页会列出越界组，站点可回到本页
+           <strong>提高组数上限、细分后重新生成并上报新摘要</strong>。</p>
+        <div class="welcome-facts">
+          <div class="fact"><span class="fact-num">5 列</span><span class="fact-label">4 项特征 + 实测烈度</span></div>
+          <div class="fact"><span class="fact-num">≥ 2</span><span class="fact-label">每组最少记录数</span></div>
+          <div class="fact"><span class="fact-num">min/max/mean</span><span class="fact-label">每列仅三项统计</span></div>
+          <div class="fact"><span class="fact-num">0 上传</span><span class="fact-label">CSV 原文不出浏览器</span></div>
+        </div>
+        <div class="report-actions" style="margin-top:20px">
+          <a class="btn btn-primary" href="/evaluate">前往评测页导入摘要 →</a>
+          <button type="button" class="btn btn-ghost" id="welcomeSampleBtn">先用示例数据走一遍</button>
+        </div>
+      </div>
+
+      <div id="summaryResult" hidden>
+        <div class="card">
+          <div class="summary-overview-meta" id="summaryMetaBar"></div>
+          <h2 class="card-title">分组统计预览 <span class="muted" id="matrixMeta"></span></h2>
+          <div class="table-scroll">
+            <table class="data-table matrix-table" id="summaryMatrix">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="report-actions">
+            <button type="button" id="downloadBtn2" class="btn btn-primary">⬇ 下载摘要 JSON</button>
+            <button type="button" id="copySummaryBtn" class="btn btn-ghost">复制摘要 JSON</button>
+            <a class="btn btn-ghost" href="/evaluate">去评测页核查 →</a>
+          </div>
+          <p class="tiny-note" id="handoffNote"></p>
+        </div>
+
+        <div class="card method-card">
+          <h2 class="card-title">摘要格式与后续核查口径</h2>
+          <p class="tiny-note" style="font-size:13px;color:var(--text-dim)">
+            摘要文件为 JSON（schema <code>vibration-calibration-summary/v1</code>），含摘要 id、来源文件名、
+            生成时间、列角色、分组参数与各组统计。评测页导入时会做结构与数值校验，<strong>校验通过才替换当前摘要</strong>。
+          </p>
+          <div class="formula-box">
+            误差定义：e = ŷ(含截距) − y(实测烈度)<br/>
+            组平均误差：ē<sub>g</sub> = intercept + Σ coef<sub>j</sub> · mean<sub>g,j</sub> − mean<sub>g,烈度</sub><br/>
+            极值误差区间：[ intercept+Σ coef<sub>j</sub>·x<sup>lo</sup><sub>g,j</sub> − max(y<sub>g</sub>),
+            &nbsp;intercept+Σ coef<sub>j</sub>·x<sup>hi</sup><sub>g,j</sub> − min(y<sub>g</sub>) ]
+          </div>
+          <p class="tiny-note">同一浏览器生成的摘要会暂存在本地，评测页可一键导入；跨机器 / 跨岗位交接请使用下载的 JSON 文件。</p>
+        </div>
+      </div>
+
+      <footer class="page-footer">
+        振动模型标定核查台 · 入口一「摘要生成」· 原生 JS 本地解析 · FastAPI + Docker Compose 提供评测服务
+      </footer>
+    </section>
+  </main>
+
+  <script src="/static/calib-core.js"></script>
+  <script src="/static/summary.js"></script>
+</body>
+</html>

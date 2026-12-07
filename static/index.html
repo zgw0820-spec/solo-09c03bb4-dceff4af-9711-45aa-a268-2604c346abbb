@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>设备振动模型 · float16 梯度溢出复现台</title>
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/calib.css" />
 </head>
 <body>
   <header class="topbar">
@@ -27,7 +28,32 @@
         <span class="badge badge-info">批大小 ≤ 8</span>
       </div>
     </div>
+    <nav class="main-nav" aria-label="平台入口导航">
+      <a class="nav-link" href="/summary"><span class="nav-step">1</span>标定摘要生成（现场端）</a>
+      <a class="nav-link" href="/evaluate"><span class="nav-step">2</span>标定误差评测（评测端）</a>
+      <a class="nav-link active nav-legacy" href="/" aria-current="page">float16 训练复现台（本页）</a>
+    </nav>
   </header>
+
+  <!-- 标定核查两个业务入口（上线前标定记录核查主流程） -->
+  <section class="entry-hero" aria-label="标定核查入口">
+    <a class="entry-card entry-card-summary" href="/summary">
+      <div class="entry-icon">🧾</div>
+      <div class="entry-body">
+        <h2>① 标定摘要生成 · 现场端</h2>
+        <p>浏览器内读取含四项原振动特征与实测烈度的 CSV（原文不离场）；填组数上限后全部分组、每组至少 2 条；下载的摘要只含各组条数与各列极值 / 均值。</p>
+        <span class="entry-cta">进入摘要生成页 →</span>
+      </div>
+    </a>
+    <a class="entry-card entry-card-eval" href="/evaluate">
+      <div class="entry-icon">⚖️</div>
+      <div class="entry-body">
+        <h2>② 标定误差评测 · 评测端</h2>
+        <p>导入校验通过的摘要，选择常规工况的一次成功训练（含截距模型），填写绝对误差上限；按极值误差区间与组平均误差给出 通过 / 整批超差 / 细分重报。</p>
+        <span class="entry-cta">进入误差评测页 →</span>
+      </div>
+    </a>
+  </section>
 
   <main class="layout">
     <!-- ===================== 左侧控制面板 ===================== -->

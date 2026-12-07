@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>标定误差评测 · 设备振动模型核查台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/calib.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 12h3l2-7 4 14 3-10 2 3h6"/>
+          </svg>
+        </div>
+        <div>
+          <h1>设备振动模型 · 标定记录核查台</h1>
+          <p class="subtitle">入口二 · 评测端误差核查 ｜ 导入分组摘要 · 选常规工况成功训练模型 · 按极值区间与平均误差三分支判定</p>
+        </div>
+      </div>
+      <div class="badges">
+        <span class="badge badge-ok">含截距线性模型</span>
+        <span class="badge badge-warn">极值误差区间</span>
+        <span class="badge badge-danger">整批超差</span>
+      </div>
+    </div>
+    <nav class="main-nav" aria-label="入口导航">
+      <a class="nav-link" href="/summary"><span class="nav-step">1</span>标定摘要生成（现场端）</a>
+      <a class="nav-link active" href="/evaluate" aria-current="page"><span class="nav-step">2</span>标定误差评测（评测端）</a>
+      <a class="nav-link nav-legacy" href="/">float16 训练复现台 ↗</a>
+    </nav>
+  </header>
+
+  <main class="layout">
+    <!-- ===================== 左侧：导入 / 选模型 / 限差 ===================== -->
+    <aside class="panel control-panel">
+      <h2 class="panel-title">误差核查条件</h2>
+
+      <!-- 步骤 1：导入摘要 -->
+      <section class="step-block">
+        <div class="step-head">
+          <span class="step-num">1</span>
+          <span class="step-title">导入现场上报的摘要 JSON</span>
+        </div>
+        <div class="dropzone" id="summaryDropzone" role="button" tabindex="0"
+             aria-label="选择或拖入摘要 JSON 文件">
+          <div class="dz-icon">📦</div>
+          <div class="dz-main">点击选择，或将摘要 JSON 拖到此处</div>
+          <div class="dz-sub">导入时先做结构与数值校验，通过后才替换当前摘要</div>
+          <input type="file" id="summaryFile" accept=".json,application/json" />
+        </div>
+        <div class="link-btn-row">
+          <button type="button" id="loadSampleSummaryBtn" class="btn btn-small btn-ghost">载入服务端示例摘要（48 条 / 8 组）</button>
+          <button type="button" id="loadLocalSummaryBtn" class="btn btn-small btn-ghost" hidden>使用本浏览器汇总页生成的摘要</button>
+        </div>
+        <div id="currentSummaryCard" class="file-meta" hidden></div>
+        <div id="evalErrorBox" class="error-box" hidden></div>
+      </section>
+
+      <!-- 步骤 2：选常规工况成功训练 -->
+      <section class="step-block">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <span class="step-title">选一次「常规工况」的成功训练</span>
+        </div>
+        <p class="step-hint" style="margin-top:0">训练数据固定为内置 <strong>设备振动 · 常规工况</strong>（48 条，四项原振动特征 + 实测烈度）；只有 <code>status=completed</code> 的成功训练会登记为可选模型。重训不会清空当前摘要。</p>
+
+        <details class="advanced" style="margin-top:10px" open>
+          <summary>训练超参（默认推荐标定预设）</summary>
+          <div class="field-row">
+            <label class="field-label" for="trainBatchInput">每批样本数（1–8）</label>
+            <input type="number" id="trainBatchInput" class="control" min="1" max="8" step="1" value="8" />
+          </div>
+          <div class="field-row">
+            <label class="field-label" for="trainLrInput">学习率</label>
+            <input type="number" id="trainLrInput" class="control" min="0.000001" max="10" step="0.0001" value="0.001" />
+          </div>
+          <div class="field-row">
+            <label class="field-label" for="trainMomentumInput">动量（0 ≤ μ &lt; 1）</label>
+            <input type="number" id="trainMomentumInput" class="control" min="0" max="0.999" step="0.05" value="0.9" />
+          </div>
+          <p class="tiny-note">推荐预设 lr=1e-3 / μ=0.9 / bs=8：单轮 6 批后示例数据 RMSE≈1.4、平均偏差≈0.09；若训练返回溢出/失败，该次不会成为可选模型。</p>
+        </details>
+
+        <button type="button" id="trainModelBtn" class="btn btn-primary btn-block">
+          <span class="btn-spinner" id="trainSpinner" hidden></span>
+          <span id="trainBtnText">训练常规工况模型</span>
+        </button>
+
+        <div id="modelList" class="model-list">
+          <div class="model-empty">尚未训练模型。点击上方按钮完成一次常规工况训练后，在此选择作为核查依据的模型。</div>
+        </div>
+      </section>
+
+      <!-- 步骤 3：限差 + 核查 -->
+      <section class="step-block">
+        <div class="step-head">
+          <span class="step-num">3</span>
+          <span class="step-title">填写绝对误差上限并核查</span>
+        </div>
+        <label class="field-label" for="limitInput">绝对误差上限 L（与实测烈度同单位）</label>
+        <div class="limit-input-wrap">
+          <input type="number" id="limitInput" class="control" min="0" step="any" placeholder="例如 1.5" />
+          <span class="unit-suffix">|e| ≤ L</span>
+        </div>
+        <button type="button" id="checkBtn" class="btn btn-danger-solid btn-block" disabled>开始核查</button>
+        <button type="button" id="downloadReportBtn" class="btn btn-ghost btn-block" disabled>下载核查报告 JSON</button>
+        <p class="tiny-note">更换所选模型或替换摘要后，上次结论自动标记失效，需重新核查；报告始终标明所用模型与摘要。</p>
+      </section>
+
+      <div class="docker-note">
+        <h3>另一个入口</h3>
+        <p class="tiny-note">现场端生成摘要请用顶部导航「① 标定摘要生成（现场端）」；float16 训练过程调查见 <a href="/">float16 训练复现台</a>。</p>
+      </div>
+    </aside>
+
+    <!-- ===================== 右侧：结论与明细 ===================== -->
+    <section class="content">
+      <div id="evalWelcome" class="card welcome-card">
+        <h2>⚖️ 标定误差核查评测台</h2>
+        <p>按以下口径自动判定（误差 <code>e = ŷ(含截距) − y(实测烈度)</code>）：</p>
+        <div class="rule-grid">
+          <div class="rule-cell pass">
+            <h4>✅ 核查通过</h4>
+            每个组由各列极值推导出的<strong>误差区间</strong>都完整落在 <code>[−L, +L]</code> 内，且各组平均误差绝对值不超限。
+          </div>
+          <div class="rule-cell reject">
+            <h4>🚫 整批超差</h4>
+            只要<strong>某一组</strong>的平均误差 <code>|ē<sub>g</sub>| &gt; L</code>，无论区间如何，整批记录直接判超差。
+          </div>
+          <div class="rule-cell subdiv">
+            <h4>🔀 细分后重报</h4>
+            各组平均误差都未超限，但部分组的极值误差区间越界——列出越界组，站点提高组数上限细分后重新上报摘要。
+          </div>
+        </div>
+        <p class="tiny-note" style="margin-top:14px">操作顺序：① 左侧导入摘要 → ② 训练并选择一次常规工况成功训练 → ③ 填写 L 并点击「开始核查」。</p>
+      </div>
+
+      <div id="evalResult" hidden>
+        <div id="staleBanner" class="stale-banner" hidden>
+          <span aria-hidden="true">⚠️</span>
+          <span id="staleText"></span>
+        </div>
+
+        <div id="evidenceBar" class="evidence-bar"></div>
+
+        <div id="verdictBanner" class="verdict-banner" style="margin-top:16px"></div>
+        <div id="subdivActions" class="card" style="margin-top:14px" hidden></div>
+
+        <div class="card">
+          <h2 class="card-title">各组核查明细 <span class="muted" id="checkTableMeta"></span></h2>
+          <div class="table-scroll">
+            <table class="data-table check-table" id="checkTable">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="report-actions">
+            <button type="button" id="recheckBtn" class="btn btn-primary btn-small">按当前条件重新核查</button>
+            <button type="button" id="downloadReportBtn2" class="btn btn-ghost btn-small">下载核查报告 JSON</button>
+          </div>
+        </div>
+
+        <div class="card method-card">
+          <h2 class="card-title">判定口径与区间推导</h2>
+          <div class="formula-box">
+            模型：ŷ(x) = intercept + Σ coef<sub>j</sub> · x<sub>j</sub>　（训练权重向量末位 bias 即截距，已从 /api/train 报告拆分）<br/>
+            预测区间（按系数符号取特征极值端点）：<br/>
+            &nbsp;&nbsp;pred<sub>lo</sub> = b + Σ<sub>cⱼ≥0</sub> c<sub>j</sub>·min<sub>j</sub> + Σ<sub>cⱼ&lt;0</sub> c<sub>j</sub>·max<sub>j</sub><br/>
+            &nbsp;&nbsp;pred<sub>hi</sub> = b + Σ<sub>cⱼ≥0</sub> c<sub>j</sub>·max<sub>j</sub> + Σ<sub>cⱼ&lt;0</sub> c<sub>j</sub>·min<sub>j</sub><br/>
+            误差区间：[ e<sub>lo</sub>, e<sub>hi</sub> ] = [ pred<sub>lo</sub> − max(y), pred<sub>hi</sub> − min(y) ]<br/>
+            平均误差：ē<sub>g</sub> = b + Σ c<sub>j</sub>·mean(x<sub>j</sub>) − mean(y)　（线性，可由摘要均值精确计算）
+          </div>
+          <p class="tiny-note">极值区间是仅靠分组统计得到的保守包络（不假设列间相关性）；组越小、列极值跨度越小，区间越窄——这正是「越界组细分后重报」的依据。边界相等（区间端点恰为 ±L）视为在限内。</p>
+        </div>
+      </div>
+
+      <footer class="page-footer">
+        振动模型标定核查台 · 入口二「误差评测」· FastAPI 核查引擎 + 原生网页 · Docker Compose 一键启动
+      </footer>
+    </section>
+  </main>
+
+  <script src="/static/calib-core.js"></script>
+  <script src="/static/evaluate.js"></script>
+</body>
+</html>

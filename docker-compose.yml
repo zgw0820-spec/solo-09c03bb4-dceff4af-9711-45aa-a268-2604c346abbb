@@ -1,12 +1,16 @@
 # Docker Compose 启动：docker compose up --build
-# 访问 http://localhost:8000 （接口文档 http://localhost:8000/docs）
+# 启动后：
+#   入口一（现场端 · 摘要生成）：http://localhost:8000/summary
+#   入口二（评测端 · 误差核查）：http://localhost:8000/evaluate
+#   float16 训练复现台（原入口）：http://localhost:8000/
+#   接口文档：http://localhost:8000/docs
 services:
-  vibration-overflow-lab:
+  vibration-calibration-platform:
     build:
       context: .
       dockerfile: Dockerfile
-    image: vibration-fp16-overflow-lab:latest
-    container_name: vibration-fp16-overflow-lab
+    image: vibration-calibration-platform:latest
+    container_name: vibration-calibration-platform
     ports:
       - "8000:8000"
     restart: unless-stopped
